@@ -1,6 +1,7 @@
 package trifle
 
 import (
+	"encoding/base64"
 	"regexp"
 	"strconv"
 	"strings"
@@ -48,6 +49,7 @@ func (p *ansiParser) parse(data []byte) {
 
 		case stateOSC:
 			if c == '\x07' || c == '\x1b' {
+				p.handleOSC()
 				p.state = stateGround
 				p.seq = p.seq[:0]
 				if c == '\x1b' && i+1 < len(data) && data[i+1] == '\\' {
@@ -159,6 +161,42 @@ func (p *ansiParser) handleEscape(c byte) {
 	}
 }
 
+// handleOSC handles Operating System Command sequences.
+// Supports OSC 52 for clipboard operations.
+func (p *ansiParser) handleOSC() {
+	// seq starts with ']', skip it
+	if len(p.seq) < 2 {
+		return
+	}
+
+	seqStr := string(p.seq[1:]) // Skip the leading ']'
+
+	// Parse OSC 52: clipboard operations
+	// Format: 52;selection;data
+	if strings.HasPrefix(seqStr, "52;") {
+		parts := strings.SplitN(seqStr, ";", 3)
+		if len(parts) < 3 {
+			return
+		}
+		selection := parts[1] // c=clipboard, p=primary, s=selection
+		data := parts[2]
+
+		if data == "?" {
+			// This is a read request - application wants clipboard content.
+			// Trigger callback if set, and send response.
+			if p.buf.onClipboardRequest != nil {
+				p.buf.onClipboardRequest(selection)
+			}
+		} else {
+			// This is a write - application is setting clipboard content.
+			decoded, err := base64.StdEncoding.DecodeString(data)
+			if err == nil {
+				p.buf.setClipboard(selection, string(decoded))
+			}
+		}
+	}
+}
+
 func (p *ansiParser) isCSITerminator(c byte) bool {
 	return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '~' || c == '@'
 }
@@ -213,7 +251,7 @@ func (p *ansiParser) handleCSI() {
 		p.buf.saveCursor()
 	case 'u':
 		p.buf.restoreCursor()
-	// Ignore: m (SGR), h/l (mode), n (DSR), t (window), c (DA).
+		// Ignore: m (SGR), h/l (mode), n (DSR), t (window), c (DA).
 	}
 }
 

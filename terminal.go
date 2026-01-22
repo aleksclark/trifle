@@ -4,6 +4,7 @@ package trifle
 
 import (
 	"bytes"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"os"
@@ -296,6 +297,161 @@ func (t *Terminal) Snapshot() string {
 		buf.WriteString("\n")
 	}
 	return buf.String()
+}
+
+// --- Clipboard Operations ---
+
+// GetClipboard returns the content that the application wrote to the system
+// clipboard via OSC 52 (selection 'c').
+func (t *Terminal) GetClipboard() string {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	return t.buf.clipboard
+}
+
+// GetPrimarySelection returns the content that the application wrote to the
+// X11 primary selection via OSC 52 (selection 'p' or 's').
+func (t *Terminal) GetPrimarySelection() string {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	return t.buf.primarySelection
+}
+
+// SetClipboardResponse sets the content that will be returned when the
+// application requests clipboard content via OSC 52. This simulates the
+// terminal providing clipboard content to the application.
+func (t *Terminal) SetClipboardResponse(content string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.buf.clipboardResponse = content
+}
+
+// SetPrimaryResponse sets the content that will be returned when the
+// application requests primary selection content via OSC 52.
+func (t *Terminal) SetPrimaryResponse(content string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.buf.primaryResponse = content
+}
+
+// OnClipboardRequest sets a callback that is called when the application
+// requests clipboard content. This can be used to dynamically provide
+// clipboard content.
+func (t *Terminal) OnClipboardRequest(fn func(selection string)) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.buf.onClipboardRequest = fn
+}
+
+// --- Paste Operations ---
+
+// Paste sends text to the terminal as if it were pasted. If bracketed paste
+// mode is enabled by the application, the text will be wrapped in bracketed
+// paste sequences (\x1b[200~ ... \x1b[201~).
+func (t *Terminal) Paste(text string) error {
+	// Always use bracketed paste for safety - modern TUI apps typically
+	// enable this mode.
+	return t.Write("\x1b[200~" + text + "\x1b[201~")
+}
+
+// PasteRaw sends text to the terminal without bracketed paste sequences.
+// Use this when testing applications that don't support bracketed paste.
+func (t *Terminal) PasteRaw(text string) error {
+	return t.Write(text)
+}
+
+// SendOSC52Clipboard sends clipboard content via OSC 52, simulating what a
+// terminal would send in response to a clipboard read request.
+// Selection can be 'c' (clipboard), 'p' (primary), or 's' (selection).
+func (t *Terminal) SendOSC52Clipboard(selection, content string) error {
+	encoded := base64.StdEncoding.EncodeToString([]byte(content))
+	return t.Write(fmt.Sprintf("\x1b]52;%s;%s\x07", selection, encoded))
+}
+
+// --- Mouse Operations ---
+
+// MouseClick sends an SGR mouse click event at the specified position.
+// Button: 0=left, 1=middle, 2=right
+// x, y are 1-based coordinates.
+func (t *Terminal) MouseClick(button, x, y int) error {
+	// SGR mouse encoding: CSI < button ; x ; y M (press) / m (release)
+	// Button encoding: 0=left, 1=middle, 2=right
+	press := fmt.Sprintf("\x1b[<%d;%d;%dM", button, x, y)
+	release := fmt.Sprintf("\x1b[<%d;%d;%dm", button, x, y)
+	if err := t.Write(press); err != nil {
+		return err
+	}
+	return t.Write(release)
+}
+
+// MiddleClick sends an SGR middle-click mouse event at the specified position.
+// This is typically used to paste from the X11 primary selection.
+// x, y are 1-based coordinates.
+func (t *Terminal) MiddleClick(x, y int) error {
+	return t.MouseClick(1, x, y)
+}
+
+// LeftClick sends an SGR left-click mouse event at the specified position.
+// x, y are 1-based coordinates.
+func (t *Terminal) LeftClick(x, y int) error {
+	return t.MouseClick(0, x, y)
+}
+
+// RightClick sends an SGR right-click mouse event at the specified position.
+// x, y are 1-based coordinates.
+func (t *Terminal) RightClick(x, y int) error {
+	return t.MouseClick(2, x, y)
+}
+
+// MouseDrag sends SGR mouse drag events from (x1, y1) to (x2, y2).
+// Button: 0=left, 1=middle, 2=right
+// Coordinates are 1-based.
+func (t *Terminal) MouseDrag(button, x1, y1, x2, y2 int) error {
+	// Press at start position
+	press := fmt.Sprintf("\x1b[<%d;%d;%dM", button, x1, y1)
+	if err := t.Write(press); err != nil {
+		return err
+	}
+
+	// Movement events (button + 32 indicates motion)
+	motionButton := button + 32
+	// Simple linear interpolation for the drag
+	dx := 0
+	if x2 > x1 {
+		dx = 1
+	} else if x2 < x1 {
+		dx = -1
+	}
+	dy := 0
+	if y2 > y1 {
+		dy = 1
+	} else if y2 < y1 {
+		dy = -1
+	}
+
+	x, y := x1, y1
+	for x != x2 || y != y2 {
+		if x != x2 {
+			x += dx
+		}
+		if y != y2 {
+			y += dy
+		}
+		move := fmt.Sprintf("\x1b[<%d;%d;%dM", motionButton, x, y)
+		if err := t.Write(move); err != nil {
+			return err
+		}
+	}
+
+	// Release at end position
+	release := fmt.Sprintf("\x1b[<%d;%d;%dm", button, x2, y2)
+	return t.Write(release)
+}
+
+// LeftDrag sends SGR left mouse drag events from (x1, y1) to (x2, y2).
+// This is typically used to select text.
+func (t *Terminal) LeftDrag(x1, y1, x2, y2 int) error {
+	return t.MouseDrag(0, x1, y1, x2, y2)
 }
 
 // Locator finds elements in the terminal.

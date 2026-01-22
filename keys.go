@@ -20,15 +20,15 @@ const (
 )
 
 // Control character functions.
-func CtrlA() string { return ctrlA }
-func CtrlC() string { return ctrlC }
-func CtrlD() string { return ctrlD }
-func CtrlE() string { return ctrlE }
-func CtrlK() string { return ctrlK }
-func CtrlL() string { return ctrlL }
-func CtrlM() string { return ctrlM }
-func CtrlN() string { return ctrlN }
-func CtrlP() string { return ctrlP }
+func CtrlA() string  { return ctrlA }
+func CtrlC() string  { return ctrlC }
+func CtrlD() string  { return ctrlD }
+func CtrlE() string  { return ctrlE }
+func CtrlK() string  { return ctrlK }
+func CtrlL() string  { return ctrlL }
+func CtrlM() string  { return ctrlM }
+func CtrlN() string  { return ctrlN }
+func CtrlP() string  { return ctrlP }
 func Escape() string { return keyEscape }
 
 // ControlKey returns the ASCII control character for a key (a-z or A-Z).

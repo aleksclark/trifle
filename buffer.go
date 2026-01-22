@@ -21,6 +21,17 @@ type Buffer struct {
 	scrollTop    int
 	scrollBottom int
 	parser       *ansiParser
+
+	// Clipboard state captured from OSC 52 sequences.
+	clipboard        string // 'c' selection (system clipboard)
+	primarySelection string // 'p' selection (X11 primary)
+
+	// Clipboard responses to inject for OSC 52 read requests.
+	clipboardResponse string
+	primaryResponse   string
+
+	// Callback for when the application requests clipboard content.
+	onClipboardRequest func(selection string)
 }
 
 type position struct {
@@ -301,6 +312,28 @@ func (b *Buffer) eraseChars(n int) {
 
 func clamp(v, lo, hi int) int {
 	return max(lo, min(v, hi))
+}
+
+// setClipboard stores clipboard content from OSC 52 write.
+func (b *Buffer) setClipboard(selection, content string) {
+	switch selection {
+	case "c":
+		b.clipboard = content
+	case "p", "s":
+		b.primarySelection = content
+	}
+}
+
+// getClipboardResponse returns the response for OSC 52 read requests.
+func (b *Buffer) getClipboardResponse(selection string) string {
+	switch selection {
+	case "c":
+		return b.clipboardResponse
+	case "p", "s":
+		return b.primaryResponse
+	default:
+		return ""
+	}
 }
 
 // truncateString truncates a string for display in error messages.
